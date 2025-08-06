@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Live Metrics Map Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    #map { position: absolute; top: 0; bottom: 0; left: 320px; right: 0; }
+
+    .sidebar {
+      position: absolute;
+      top: 0; left: 0;
+      width: 320px;
+      height: 100%;
+      background: #111;
+      color: #0ff;
+      padding: 10px;
+      font-size: 14px;
+      overflow-y: auto;
+      border-right: 1px solid #00aaff;
+    }
+
+    .asset-info {
+      margin-bottom: 15px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #0ff5;
+    }
+
+    .marker {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 2px solid white;
+      box-shadow: 0 0 10px rgba(0,0,0,0.5);
+    }
+
+    .asset-id {
+      font-weight: bold;
+      color: #0af;
+    }
+  </style>
+</head>
+<body>
+  <div class="sidebar" id="sidebar"></div>
+  <div id="map"></div>
+
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoidW1peCIsImEiOiJjbWM2OGY4NXkweDlpMnFzMzV6dmp5cGxqIn0.bW-5J9ko4SA0rsjI2-xc_w'; // Replace with your Mapbox token
+
+    const assets = [
+      {
+        id: "Drone-01",
+        color: "#00aaff",
+        path: [
+          [3.3792, 6.5244],
+          [3.39, 6.53],
+          [3.41, 6.54],
+          [3.43, 6.55]
+        ]
+      },
+      {
+        id: "Rover-17",
+        color: "#ff6600",
+        path: [
+          [3.41, 6.52],
+          [3.42, 6.525],
+          [3.43, 6.53],
+          [3.44, 6.535]
+        ]
+      }
+    ];
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/dark-v11',
+      center: assets[0].path[0],
+      zoom: 15,
+      pitch: 60,
+      bearing: 0,
+      antialias: true
+    });
+
+    // Utility to calculate distance in kilometers using Haversine formula
+    function haversineDistance(coord1, coord2) {
+      const R = 6371; // Earth radius in km
+      const toRad = d => d * Math.PI / 180;
+      const [lon1, lat1] = coord1;
+      const [lon2, lat2] = coord2;
+
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+
+      const a = Math.sin(dLat/2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLon/2) ** 2;
+
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      return R * c;
+    }
+
+    map.on('load', () => {
+      // Optional: Add terrain (for 3D realism)
+      map.addSource('mapbox-dem', {
+        type: 'raster-dem',
+        url: 'mapbox://mapbox.terrain-rgb',
+        tileSize: 512,
+        maxzoom: 14
+      });
+      map.setTerrain({ source: 'mapbox-dem', exaggeration: 1.5 });
+
+      assets.forEach(asset => {
+        const el = document.createElement('div');
+        el.className = 'marker';
+        el.style.background = asset.color;
+
+        const marker = new mapboxgl.Marker(el)
+          .setLngLat(asset.path[0])
+          .addTo(map);
+
+        // Sidebar asset panel
+        const info = document.createElement('div');
+        info.className = 'asset-info';
+        info.id = `asset-${asset.id}`;
+        info.innerHTML = `
+          <div class="asset-id">${asset.id}</div>
+          <div>Status: <span class="status">En Route</span></div>
+          <div>Lat: <span class="lat">-</span></div>
+          <div>Lng: <span class="lng">-</span></div>
+          <div>Step: <span class="step">0</span></div>
+          <div>Speed: <span class="speed">0</span> km/h</div>
+          <div>ETA: <span class="eta">-</span> sec</div>
+        `;
+        document.getElementById('sidebar').appendChild(info);
+
+        let step = 0;
+
+        function move() {
+          if (step >= asset.path.length - 1) {
+            info.querySelector('.status').textContent = 'Completed';
+            return;
+          }
+
+          const start = asset.path[step];
+          const end = asset.path[step + 1];
+          const duration = 1500; // ms
+          const distance = haversineDistance(start, end);
+          const speedKmh = (distance / (duration / 1000 / 3600)).toFixed(2); // km/h
+          const eta = ((asset.path.length - step - 1) * (duration / 1000)).toFixed(0); // sec
+
+          const startTime = performance.now();
+
+          function animate(t) {
+            const progress = Math.min((t - startTime) / duration, 1);
+            const lng = start[0] + (end[0] - start[0]) * progress;
+            const lat = start[1] + (end[1] - start[1]) * progress;
+
+            marker.setLngLat([lng, lat]);
+
+            // Update UI
+            const el = document.getElementById(`asset-${asset.id}`);
+            el.querySelector('.lat').textContent = lat.toFixed(5);
+            el.querySelector('.lng').textContent = lng.toFixed(5);
+            el.querySelector('.step').textContent = step;
+            el.querySelector('.speed').textContent = speedKmh;
+            el.querySelector('.eta').textContent = eta;
+
+            // Optional: follow only the first asset
+            if (asset.id === "Drone-01") {
+              map.easeTo({
+                center: [lng, lat],
+                bearing: map.getBearing() + 0.05,
+                duration: 100,
+                easing: t => t
+              });
+            }
+
+            if (progress < 1) {
+              requestAnimationFrame(animate);
+            } else {
+              step++;
+              move(); // move to next
+            }
+          }
+
+          requestAnimationFrame(animate);
+        }
+
+        move(); // start movement
+      });
+    });
+  </script>
+</body>
+</html>

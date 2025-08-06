@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Track Delivery</title>
+  <script src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDGUtq-Afd66rI-qKKiGA9GO_u0_p6M5-A&callback=initMap"></script>
+  <script src="/js/maps.js"></script>
+</head>
+<body>
+  <h1>Delivery Tracking</h1>
+
+  <div>
+    <strong>Delivery Status:</strong> <%= delivery.status %>
+  </div>
+
+  <div id="map" style="width: 100%; height: 400px;"></div>
+
+  <script>
+    const delivery = {
+      lng: <%= delivery.currentLocation.coordinates[0] %>,
+      lat: <%= delivery.currentLocation.coordinates[1] %>
+    };
+    initMap(delivery);
+  </script>
+</body>
+</html>

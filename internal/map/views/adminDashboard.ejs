@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Admin Dashboard</title>
+  <style>
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 8px; }
+  </style>
+</head>
+<body>
+  <h1>Admin Dashboard</h1>
+
+  <h2>Deliveries</h2>
+  <table>
+    <tr>
+      <th>Customer</th>
+      <th>Status</th>
+      <th>Store</th>
+    </tr>
+    <% deliveries.forEach(d => { %>
+      <tr>
+        <td><%= d.customerId?.name %></td>
+        <td><%= d.status %></td>
+        <td><%= d.storeId?.name %></td>
+      </tr>
+    <% }); %>
+  </table>
+
+  <h2>Stores</h2>
+  <ul>
+    <% stores.forEach(s => { %>
+      <li><%= s.name %> - <%= s.address %></li>
+    <% }); %>
+  </ul>
+
+  <h2>Products</h2>
+  <ul>
+    <% products.forEach(p => { %>
+      <li><%= p.name %> - $<%= p.price %></li>
+    <% }); %>
+  </ul>
+
+  <h2>Customers</h2>
+  <ul>
+    <% customers.forEach(c => { %>
+      <li><%= c.name %> - <%= c.email %></li>
+    <% }); %>
+  </ul>
+</body>
+</html>

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Live Delivery Tracker with Journey Analytics</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    #map { width: 100%; height: 100%; }
+    .info {
+      position: absolute; top: 10px; left: 10px; z-index: 1000;
+      background: rgba(255, 255, 255, 0.95); padding: 15px; 
+      border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      font-size: 13px; line-height: 1.5; min-width: 320px;
+      backdrop-filter: blur(10px);
+    }
+    .journey-stats {
+      position: absolute; top: 10px; right: 10px; z-index: 1000;
+      background: rgba(0, 0, 0, 0.8); color: white; padding: 15px;
+      border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+      font-size: 12px; line-height: 1.4; min-width: 250px;
+    }
+    .stat-item { margin-bottom: 8px; }
+    .stat-label { color: #ccc; }
+    .stat-value { color: #fff; font-weight: bold; }
+    .direction-indicator {
+      display: inline-block; width: 20px; height: 20px;
+      background: #ff6600; border-radius: 50%; text-align: center;
+      line-height: 20px; color: white; font-size: 10px; margin-left: 5px;
+      transform: rotate(0deg); transition: transform 0.3s ease;
+    }
+    .progress-bar {
+      width: 100%; height: 6px; background: #333; border-radius: 3px; overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%; background: linear-gradient(90deg, #ff6600, #ff9900);
+      transition: width 0.3s ease;
+    }
+    .delivery-pulse {
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.2); opacity: 0.7; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <div id="infoBox" class="info">Initializing tracker...</div>
+  <div id="journeyStats" class="journey-stats">
+    <div class="stat-item">
+      <span class="stat-label">Journey Progress:</span>
+      <div class="progress-bar"><div id="progressFill" class="progress-fill" style="width: 0%"></div></div>
+    </div>
+    <div class="stat-item">Total Distance: <span id="totalDistance" class="stat-value">0.00 km</span></div>
+    <div class="stat-item">Distance Covered: <span id="coveredDistance" class="stat-value">0.00 km</span></div>
+    <div class="stat-item">Remaining: <span id="remainingDistance" class="stat-value">0.00 km</span></div>
+    <div class="stat-item">Current Direction: <span id="currentDirection" class="stat-value">N/A</span></div>
+    <div class="stat-item">Average Speed: <span id="avgSpeed" class="stat-value">0 km/h</span></div>
+    <div class="stat-item">ETA: <span id="eta" class="stat-value">Calculating...</span></div>
+  </div>
+  <div id="map"></div>
+
+  <script>
+    // Coordinates: [lat, lng] format for Leaflet
+    const store = [6.24, 7.78];       // Start point (store)
+    const user = [6.66, 8.88];        // Destination (user)
+    let delivery = [...store];        // Current location of delivery
+    let trace = [store];              // Line trail of the route followed
+    let journeyStartTime = Date.now();
+    let totalJourneyDistance = 0;
+    let coveredDistance = 0;
+    let lastPosition = store;
+    let currentBearing = 0;
+
+    // Initialize Leaflet map (works without API keys)
+    const map = L.map('map').setView(store, 14);
+
+    // Add OpenStreetMap tiles (free, no API key required)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Create custom icons
+    const storeIcon = L.divIcon({
+      className: 'custom-div-icon',
+      html: `<div style="background: #0066cc; width: 20px; height: 20px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 10px rgba(0,0,0,0.5);"></div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    const userIcon = L.divIcon({
+      className: 'custom-div-icon',
+      html: `<div style="background: #00cc66; width: 20px; height: 20px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 10px rgba(0,0,0,0.5);"></div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    const deliveryIcon = L.divIcon({
+      className: 'custom-div-icon delivery-pulse',
+      html: `<div style="background: #ff3333; width: 20px; height: 20px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 15px rgba(255,51,51,0.7);"></div>`,
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+
+    // Add markers
+    const storeMarker = L.marker(store, {icon: storeIcon})
+      .addTo(map)
+      .bindPopup('<strong>🏪 Store</strong><br>Pickup Location');
+      
+    const userMarker = L.marker(user, {icon: userIcon})
+      .addTo(map)
+      .bindPopup('<strong>🏠 Destination</strong><br>Delivery Address');
+      
+    const deliveryMarker = L.marker(delivery, {icon: deliveryIcon})
+      .addTo(map)
+      .bindPopup('<strong>🚚 Delivery Vehicle</strong><br>Live Location');
+
+    // Polylines for routes
+    let plannedRouteLine = null;
+    let actualRouteLine = null;
+
+    // Haversine Distance calculation
+    function distanceInKm([lat1, lng1], [lat2, lng2]) {
+      const R = 6371;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    // Calculate bearing/direction between two points
+    function calculateBearing([lat1, lng1], [lat2, lng2]) {
+      const dLng = (lng2 - lng1) * Math.PI / 180;
+      const lat1Rad = lat1 * Math.PI / 180;
+      const lat2Rad = lat2 * Math.PI / 180;
+      
+      const y = Math.sin(dLng) * Math.cos(lat2Rad);
+      const x = Math.cos(lat1Rad) * Math.sin(lat2Rad) - 
+                Math.sin(lat1Rad) * Math.cos(lat2Rad) * Math.cos(dLng);
+      
+      let bearing = Math.atan2(y, x) * 180 / Math.PI;
+      return (bearing + 360) % 360;
+    }
+
+    // Convert bearing to compass direction
+    function bearingToCompass(bearing) {
+      const directions = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 
+                         'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+      return directions[Math.round(bearing / 22.5) % 16];
+    }
+
+    // Calculate route distance
+    function calculateRouteDistance(coordinates) {
+      let distance = 0;
+      for (let i = 1; i < coordinates.length; i++) {
+        distance += distanceInKm(coordinates[i-1], coordinates[i]);
+      }
+      return distance;
+    }
+
+    function updateInfo([lat, lng]) {
+      const distToUser = distanceInKm([lat, lng], user);
+      const bearing = calculateBearing(lastPosition, [lat, lng]);
+      const direction = bearingToCompass(bearing);
+      
+      // Update current bearing for visual indicator
+      if (!isNaN(bearing)) {
+        currentBearing = bearing;
+      }
+      
+      // Update covered distance
+      const stepDistance = distanceInKm(lastPosition, [lat, lng]);
+      coveredDistance += stepDistance;
+      lastPosition = [lat, lng];
+
+      // Calculate progress percentage
+      const progress = totalJourneyDistance > 0 ? (coveredDistance / totalJourneyDistance) * 100 : 0;
+      
+      // Calculate average speed
+      const timeElapsed = (Date.now() - journeyStartTime) / 1000 / 3600; // hours
+      const avgSpeed = timeElapsed > 0 ? (coveredDistance / timeElapsed) : 0;
+      
+      // Calculate ETA
+      const remainingDist = distToUser;
+      const eta = avgSpeed > 0 ? (remainingDist / avgSpeed) * 60 : 0; // minutes
+
+      // Update info box
+      document.getElementById('infoBox').innerHTML = `
+        <strong>📍 Live Tracking</strong><br/>
+        <strong>🏪 Store:</strong> [${store[0].toFixed(4)}, ${store[1].toFixed(4)}]<br/>
+        <strong>🚚 Current:</strong> [${lat.toFixed(5)}, ${lng.toFixed(5)}]<br/>
+        <strong>🏠 Destination:</strong> [${user[0].toFixed(4)}, ${user[1].toFixed(4)}]<br/>
+        <strong>📏 Distance to User:</strong> ${distToUser.toFixed(2)} km
+      `;
+
+      // Update journey stats
+      document.getElementById('totalDistance').textContent = `${totalJourneyDistance.toFixed(2)} km`;
+      document.getElementById('coveredDistance').textContent = `${coveredDistance.toFixed(2)} km`;
+      document.getElementById('remainingDistance').textContent = `${remainingDist.toFixed(2)} km`;
+      document.getElementById('currentDirection').innerHTML = `${direction} (${bearing.toFixed(0)}°) <span class="direction-indicator" style="transform: rotate(${currentBearing}deg)">↑</span>`;
+      document.getElementById('avgSpeed').textContent = `${avgSpeed.toFixed(1)} km/h`;
+      document.getElementById('eta').textContent = eta > 0 ? `${eta.toFixed(0)} min` : 'Calculating...';
+      document.getElementById('progressFill').style.width = `${Math.min(progress, 100)}%`;
+    }
+
+    // Draw planned route
+    function drawPlannedRoute(coordinates) {
+      if (plannedRouteLine) {
+        map.removeLayer(plannedRouteLine);
+      }
+      
+      plannedRouteLine = L.polyline(coordinates, {
+        color: '#cccccc',
+        weight: 3,
+        opacity: 0.6,
+        dashArray: '10, 10'
+      }).addTo(map);
+    }
+
+    // Draw actual route trace
+    function drawTrace() {
+      if (actualRouteLine) {
+        map.removeLayer(actualRouteLine);
+      }
+      
+      // Main route line
+      actualRouteLine = L.polyline(trace, {
+        color: '#ff6600',
+        weight: 5,
+        opacity: 0.8
+      }).addTo(map);
+
+      // Add markers for key points along the route
+      if (trace.length > 1) {
+        const lastPoint = trace[trace.length - 1];
+        L.circleMarker(lastPoint, {
+          radius: 3,
+          fillColor: '#ffffff',
+          color: '#ff6600',
+          weight: 2,
+          fillOpacity: 0.8
+        }).addTo(map);
+      }
+    }
+
+    // Generate a realistic simulated route
+    function generateSimulatedRoute(from, to) {
+      const route = [];
+      const steps = 25; // Number of steps in the route
+      
+      // Add some realistic curves and turns
+      for (let i = 0; i <= steps; i++) {
+        const progress = i / steps;
+        
+        // Linear interpolation with some random variations for realistic routing
+        const lat = from[0] + (to[0] - from[0]) * progress + (Math.random() - 0.5) * 0.002;
+        const lng = from[1] + (to[1] - from[1]) * progress + (Math.random() - 0.5) * 0.002;
+        
+        // Add some curves to make it more realistic (simulate road patterns)
+        const curve1 = Math.sin(progress * Math.PI * 3) * 0.001; // Multiple curves
+        const curve2 = Math.cos(progress * Math.PI * 2) * 0.0008;
+        route.push([lat + curve1, lng + curve2]);
+      }
+      
+      return route;
+    }
+
+    async function startDelivery() {
+      document.getElementById('infoBox').innerHTML = '🛣️ Planning optimal route...';
+      
+      // Generate simulated route (no API key needed)
+      const route = generateSimulatedRoute(delivery, user);
+      totalJourneyDistance = calculateRouteDistance(route);
+      
+      // Draw the planned route
+      drawPlannedRoute(route);
+      
+      // Fit map to show all points
+      const group = new L.featureGroup([storeMarker, userMarker, L.polyline(route)]);
+      map.fitBounds(group.getBounds().pad(0.1));
+      
+      let i = 0;
+      const animationSpeed = 150; // milliseconds between steps
+
+      function moveStep() {
+        if (i >= route.length) {
+          const journeyTime = ((Date.now() - journeyStartTime) / 60000).toFixed(1);
+          document.getElementById('infoBox').innerHTML += `<br/><strong>✅ Delivery Complete!</strong><br/>📊 <strong>Journey Summary:</strong><br/>• Total Distance: ${totalJourneyDistance.toFixed(2)} km<br/>• Time Taken: ${journeyTime} minutes<br/>• Avg Speed: ${(totalJourneyDistance / (journeyTime / 60)).toFixed(1)} km/h`;
+          
+          // Add completion celebration effect
+          deliveryMarker.setIcon(L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div style="background: #00cc66; width: 25px; height: 25px; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 20px rgba(0,204,102,0.8); animation: pulse 1s infinite;"></div>`,
+            iconSize: [31, 31],
+            iconAnchor: [15.5, 15.5]
+          }));
+          
+          return;
+        }
+
+        delivery = route[i];
+        trace.push(delivery);
+
+        // Update delivery marker position
+        deliveryMarker.setLatLng(delivery);
+        
+        // Pan map to follow delivery (smooth tracking)
+        map.panTo(delivery, {animate: true, duration: 0.1});
+        
+        updateInfo(delivery);
+        drawTrace();
+
+        i++;
+        setTimeout(moveStep, animationSpeed);
+      }
+
+      // Start the delivery simulation
+      setTimeout(() => {
+        document.getElementById('infoBox').innerHTML = '🚚 Delivery in progress...';
+        moveStep();
+      }, 1000);
+    }
+
+    // Initialize the delivery tracker
+    map.whenReady(() => {
+      // Fit bounds to show all markers initially
+      const group = new L.featureGroup([storeMarker, userMarker]);
+      map.fitBounds(group.getBounds().pad(0.2));
+      
+      // Start delivery after a short delay
+      setTimeout(startDelivery, 2000);
+    });
+  </script>
+</body>
+</html>

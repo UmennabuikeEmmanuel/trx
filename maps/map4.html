@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Delivery Tracker – Satellite + Distance</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+  <style>
+    html,body {margin:0;padding:0;height:100%}
+    #map      {height:100%;width:100%}
+    .info{
+      position:absolute;top:10px;left:10px;
+      background:rgba(255,255,255,.92);
+      padding:12px;font-family:monospace;font-size:14px;line-height:1.6;
+      border-radius:6px;box-shadow:0 2px 6px rgba(0,0,0,.25);z-index:10;
+      min-width:285px
+    }
+  </style>
+</head>
+<body>
+  <div id="infoBox" class="info">Loading delivery data…</div>
+  <div id="map"></div>
+
+  <script>
+    /* ---------- CONFIG ---------- */
+    mapboxgl.accessToken = 'pk.eyJ1IjoidW1peCIsImEiOiJjbWM2OGY4NXkweDlpMnFzMzV6dmp5cGxqIn0.bW-5J9ko4SA0rsjI2-xc_w';  // <<–– replace
+    const store    = [3.24, 6.78];  // [lng, lat]
+    const delivery = [3.24, 6.88];  // [lng, lat]
+
+    /* ---------- INIT MAP ---------- */
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/satellite-v9', // 🛰 satellite tiles
+      center: store,
+      zoom: 14
+    });
+
+    /* ---------- STATIC MARKERS ---------- */
+    new mapboxgl.Marker({color:'blue' })
+      .setLngLat(store)
+      .setPopup(new mapboxgl.Popup().setText('📦 Store'))
+      .addTo(map);
+
+    new mapboxgl.Marker({color:'green'})
+      .setLngLat(delivery)
+      .setPopup(new mapboxgl.Popup().setText('🏠 Customer'))
+      .addTo(map);
+
+    /* ---------- MOVING MARKER ---------- */
+    const van = new mapboxgl.Marker({color:'red'}).setLngLat(store).addTo(map);
+
+    /* ---------- UTILS ---------- */
+    // Haversine distance in km (expects [lat,lng])
+    function haversine([lat1,lng1],[lat2,lng2]){
+      const R=6371,φ1=lat1*Math.PI/180,φ2=lat2*Math.PI/180,
+            dφ=(lat2-lat1)*Math.PI/180,dλ=(lng2-lng1)*Math.PI/180;
+      const a=Math.sin(dφ/2)**2+Math.cos(φ1)*Math.cos(φ2)*Math.sin(dλ/2)**2;
+      return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+    }
+
+    function updatePanel([lng,lat]){
+      const dist = haversine([lat,lng], [delivery[1],delivery[0]]).toFixed(2);
+      document.getElementById('infoBox').innerHTML = `
+Store     = [${store[0]}, ${store[1]}]<br/>
+Delivery  = [${delivery[0]}, ${delivery[1]}]<br/>
+Current   = [${lng.toFixed(5)}, ${lat.toFixed(5)}]<br/>
+Distance  = ${dist} km<br/>
+Address   = "Tracking delivery to user"
+      `;
+    }
+
+    /* ---------- ROUTING & ANIMATION ---------- */
+    async function getRoute([lng1,lat1],[lng2,lat2]){
+      const url=`https://api.mapbox.com/directions/v5/mapbox/driving/${lng1},${lat1};${lng2},${lat2}?geometries=geojson&access_token=${mapboxgl.accessToken}`;
+      const res=await fetch(url);const data=await res.json();
+      return data.routes[0].geometry.coordinates;        // [lng,lat] array
+    }
+
+    map.on('load',async()=>{
+      const route = await getRoute(store,delivery);
+
+      /* draw route line */
+      map.addSource('route',{type:'geojson',data:{
+        type:'Feature',geometry:{type:'LineString',coordinates:route}}});
+      map.addLayer({
+        id:'route',type:'line',source:'route',
+        layout:{'line-join':'round','line-cap':'round'},
+        paint:{'line-color':'#1db954','line-width':5}
+      });
+
+      /* animate along route */
+      let i=0;
+      function step(){
+        if(i<route.length){
+          const [lng,lat]=route[i];
+          van.setLngLat([lng,lat]);
+          map.panTo([lng,lat],{duration:500});
+          updatePanel([lng,lat]);
+          i++;
+          requestAnimationFrame(step);
+        }else{
+          document.getElementById('infoBox').innerHTML=`
+✅ Delivery Completed<br/>
+Store    = [${store[0]}, ${store[1]}]<br/>
+Delivery = [${delivery[0]}, ${delivery[1]}]
+          `;
+        }
+      }
+      step();
+    });
+  </script>
+</body>
+</html>

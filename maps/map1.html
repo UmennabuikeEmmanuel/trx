@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Real Route Delivery Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+    }
+    #map {
+      height: 100vh;
+      width: 100%;
+    }
+    .info {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: white;
+      padding: 10px;
+      font-family: sans-serif;
+      z-index: 10;
+      border-radius: 5px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+    }
+  </style>
+</head>
+<body>
+  <div class="info">🚚 Tracking Delivery...</div>
+  <div id="map"></div>
+
+  <script>
+    mapboxgl.accessToken = 'pk.eyJ1IjoidW1peCIsImEiOiJjbWM2OGY4NXkweDlpMnFzMzV6dmp5cGxqIn0.bW-5J9ko4SA0rsjI2-xc_w'; // Replace this!
+
+    const origin = [6.23792, 7.5244]; // Start: Lagos
+    const destination = [3.3900, 6.5322]; // End: Somewhere nearby
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/streets-v12',
+      center: origin,
+      zoom: 14
+    });
+
+    const marker = new mapboxgl.Marker({ color: 'red' })
+      .setLngLat(origin)
+      .addTo(map);
+
+    // Get real road-following route from Mapbox Directions API
+    async function getRoute(start, end) {
+      const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${start[0]},${start[1]};${end[0]},${end[1]}?geometries=geojson&access_token=${mapboxgl.accessToken}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      return data.routes[0].geometry.coordinates;
+    }
+
+    // Animate the marker along the route
+    async function startDelivery() {
+      const route = await getRoute(origin, destination);
+
+      // Draw route line
+      map.addSource('route', {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: route
+          }
+        }
+      });
+
+      map.addLayer({
+        id: 'route',
+        type: 'line',
+        source: 'route',
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round'
+        },
+        paint: {
+          'line-color': '#3887be',
+          'line-width': 5,
+          'line-opacity': 0.75
+        }
+      });
+
+      let i = 0;
+
+      function animate() {
+        if (i < route.length) {
+          marker.setLngLat(route[i]);
+          map.panTo(route[i], { duration: 1000 });
+          i++;
+          requestAnimationFrame(animate);
+        } else {
+          document.querySelector('.info').innerHTML = '✅ Delivery Complete';
+        }
+      }
+
+      animate();
+    }
+
+    map.on('load', startDelivery);
+  </script>
+</body>
+</html>
